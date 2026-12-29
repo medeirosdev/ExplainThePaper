@@ -19,6 +19,8 @@ interativos, trecho por trecho.
 
 <a href="#começando">Começando</a>
 &nbsp;&middot;&nbsp;
+<a href="#usando">Usando</a>
+&nbsp;&middot;&nbsp;
 <a href="#como-funciona">Como funciona</a>
 &nbsp;&middot;&nbsp;
 <a href="#arquitetura">Arquitetura</a>
@@ -136,6 +138,46 @@ npm run typecheck
 npm test
 ```
 
+## Usando
+
+1. **Importe um paper.** Cole um link ou ID do arXiv na página inicial, arraste um PDF para a janela,
+   ou clique num dos exemplos.
+2. **Gere a explicação.** Clique em *Gerar explicação visual*. Primeiro aparecem a visão geral e os
+   conceitos com suas cores; depois as seções vão surgindo conforme ficam prontas. A barra no topo do
+   painel mostra quantas estão prontas, quantas estão em andamento e quanto tempo falta.
+3. **Leia lado a lado.** Com *seguir PDF* ligado, o painel acompanha a página que você está lendo.
+   O botão `p. N` de cada card leva ao trecho correspondente e o destaca.
+4. **Pergunte sobre um trecho.** Selecione qualquer passagem do PDF, escreva uma pergunta (opcional)
+   e clique em *Explicar visualmente*. Os novos cards aparecem em *Suas perguntas*.
+5. **Ajuste o que não ficou bom.** O ícone de varinha refaz um card ("simplifique", "outro exemplo",
+   "redesenhe", "transforme em widget" ou uma instrução livre). O ícone de seta circular refaz a seção
+   inteira.
+6. **Compartilhe.** Apresente em tela cheia ou exporte tudo como um único arquivo HTML.
+
+**Atalhos de teclado**
+
+| Tecla | Ação |
+|---|---|
+| `j` / `k` | Próximo / anterior card |
+| `p` | Modo apresentação (setas ou espaço para navegar, `Esc` para sair) |
+| `e` / `g` / `q` | Abas Explicação, Glossário e Quiz |
+| `?` | Mostra a ajuda de atalhos |
+
+**Tempo de geração**
+
+Medido com Claude Code no modelo padrão e três seções em paralelo:
+
+| Etapa | Tempo típico |
+|---|---|
+| Planejamento (leitura do paper inteiro) | 1,5 a 2 min |
+| Cada seção | 1 a 3,5 min (papers mais matemáticos levam mais) |
+| Paper completo, 8 a 9 seções | 8 a 12 min |
+| Quiz | cerca de 30 s |
+| Refazer um card ou explicar um trecho | cerca de 1 min |
+
+Para acelerar, use um modelo mais rápido em *Modelo das ilustrações* e mantenha o mais forte no
+planner, ou aumente *Seções em paralelo*.
+
 ## Como funciona
 
 ```mermaid
@@ -149,6 +191,9 @@ flowchart LR
     E1 & E2 & E3 --> F[Cards validados]
     F -- SSE --> G[Interface]
     D --> H[Quiz]
+    G -- trecho selecionado --> I[Explicar trecho]
+    G -- instrução --> J[Refazer card]
+    I & J --> F
 ```
 
 1. **Ingestão.** Metadados e PDF do arXiv, ou um PDF enviado. O texto de cada página é extraído com
@@ -159,6 +204,12 @@ flowchart LR
 3. **Geração.** Uma chamada por seção, em paralelo. A saída é validada e normalizada antes de chegar
    à interface, e cada seção concluída é salva em disco e transmitida via SSE.
 4. **Leitura.** Os cards são renderizados com KaTeX, Mermaid, SVG sanitizado e iframes isolados.
+5. **Interação.** Explicar um trecho e refazer um card são chamadas curtas ao agente, com o contexto
+   das páginas ao redor e o mapa de cores do paper, para manter tudo consistente.
+
+Os dois CLIs são chamados do mesmo jeito: `-p` (modo headless), `--output-format json` e
+`--json-schema`, lendo o campo `structured_output` da resposta. O Claude recebe o prompt pelo stdin e
+roda sem nenhuma ferramenta; o Antigravity lê o prompt de um arquivo na pasta do paper.
 
 O estilo das explicações (tom, paleta, regras de layout das ilustrações e dos widgets) fica em
 [`apps/server/prompts`](apps/server/prompts). Edite esses arquivos para mudar o resultado; em
@@ -198,13 +249,47 @@ apps/
     src/agents/runner.ts adaptadores do claude e do agy (headless + structured output)
     src/ingest.ts        arXiv e upload, extração de texto com pdf.js
     src/store.ts         persistência em disco com escrita atômica
-    prompts/             guia de estilo e prompts de cada etapa
+    src/*.test.ts        testes (node:test)
+    prompts/             style.md (guia de estilo), planner, generator, ask, refine, quiz
   web/               React + Vite
-    src/components/      página inicial, leitor, PDF, painel de explicação
-    src/cards/           renderizadores de cada tipo de card
+    src/components/      página inicial, leitor, PDF, painel de explicação, apresentação
+    src/cards/           renderizadores de cada tipo de card e menu de refazer
+    src/lib/render.ts    markdown, KaTeX e sanitização
+    src/lib/export.ts    exportação para HTML autocontido
 packages/
   shared/            tipos, paleta e JSON Schemas usados pelos dois lados
+docs/                logo e capturas de tela
 ```
+
+**Dados.** Cada paper fica em `data/papers/<id>/` (ou em `ETP_DATA_DIR`):
+
+| Arquivo | Conteúdo |
+|---|---|
+| `source.pdf` | PDF original |
+| `pages.json` | texto extraído de cada página |
+| `meta.json` | título, autores, status e progresso |
+| `outline.json` | plano da explicação: conceitos, cores, glossário, seções |
+| `cards.json` | todos os cards, em ordem de leitura |
+| `quiz.json` | perguntas do quiz |
+| `tasks/` | prompts enviados ao agente, úteis para depurar |
+
+**API local.** O frontend conversa com o servidor por HTTP; a mesma API serve para scripts e para o
+futuro app desktop.
+
+| Método e rota | Função |
+|---|---|
+| `GET /api/papers` | Lista a biblioteca, com miniaturas |
+| `POST /api/papers/arxiv` | Importa do arXiv (`{ "input": "1706.03762" }`) |
+| `POST /api/papers/upload` | Importa um PDF (multipart, campo `file`) |
+| `GET /api/papers/:id` | Estado completo de um paper |
+| `GET /api/papers/:id/events` | Eventos em tempo real (SSE) |
+| `POST /api/papers/:id/explain` | Gera ou continua a explicação (`{ "force": true }` refaz tudo) |
+| `POST /api/papers/:id/cancel` | Interrompe a geração |
+| `POST /api/papers/:id/ask` | Explica um trecho (`{ "quote", "page", "question" }`) |
+| `POST /api/papers/:id/sections/:sid/regenerate` | Refaz uma seção |
+| `POST /api/papers/:id/cards/:cid/refine` | Refaz um card (`{ "instruction" }`) |
+| `DELETE /api/papers/:id/cards/:cid` | Remove um card |
+| `GET` / `PUT /api/settings` | Lê e salva as configurações |
 
 **Pronto para desktop.** Um único processo serve a API e a interface compilada. Para virar aplicativo,
 o servidor roda como *sidecar* de uma janela Tauri ou Electron. A interface usa caminhos relativos e
@@ -215,6 +300,17 @@ roteamento por hash, e a pasta de dados, a porta e o caminho dos CLIs são confi
 - Os agentes rodam sem ferramentas (`--tools ""`), sem acesso a arquivos ou shell.
 - O SVG gerado passa por sanitização.
 - Os widgets rodam em iframe com `sandbox` e uma CSP que bloqueia qualquer acesso à rede.
+
+## Solução de problemas
+
+| Sintoma | O que fazer |
+|---|---|
+| `CLI "claude" não encontrado no PATH` | Instale o CLI ou aponte `ETP_CLAUDE_BIN` / `ETP_AGY_BIN` para o executável |
+| `ENOSPC: System limit for number of file watchers` em `npm run dev` | Rode `ETP_POLL=1 npm run dev` ou aumente `fs.inotify.max_user_watches` |
+| "Não consegui extrair texto do PDF" | O PDF é escaneado (só imagem). OCR ainda não é suportado |
+| A interface não mudou depois de atualizar | Recarregue com Ctrl+Shift+R uma vez |
+| Uma seção falhou | Clique na seta circular da seção para refazê-la; as outras não são afetadas |
+| A geração parou no meio | Abra o paper e clique em *Continuar geração*; ela retoma de onde parou |
 
 ## Roadmap
 
