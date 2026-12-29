@@ -1,0 +1,385 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import {
+  CARDS_SCHEMA,
+  OUTLINE_SCHEMA,
+  PALETTE,
+  QUIZ_SCHEMA,
+  type Card,
+  type Outline,
+  type PaletteColor,
+  type PaperMeta,
+  type QuizQuestion,
+  type SectionPlan,
+  type Settings,
+} from "@etp/shared";
+import { limiter, runStructured } from "./agents/runner.ts";
+import { bus } from "./bus.ts";
+import { config } from "./config.ts";
+import { paperDir, store } from "./store.ts";
+
+export const ASK_SECTION_ID = "ask";
+
+// ---------------------------------------------------------------------------
+// Prompts
+
+const promptCache = new Map<string, string>();
+async function loadPrompt(name: string) {
+  // Em dev relemos sempre, para poder iterar nos prompts sem reiniciar o servidor.
+  if (process.env.NODE_ENV === "production" && promptCache.has(name)) return promptCache.get(name)!;
+  const text = await fs.readFile(path.join(config.promptsDir, `${name}.md`), "utf8");
+  promptCache.set(name, text);
+  return text;
+}
+
+function fill(template: string, vars: Record<string, string | number>) {
+  return template.replace(/\{\{(\w+)\}\}/g, (_, k) => (k in vars ? String(vars[k]) : `{{${k}}}`));
+}
+
+async function styleGuide(s: Settings) {
+  return fill(await loadPrompt("style"), { language: s.language, depth: s.depth });
+}
+
+function pagesText(pages: string[], nums: number[], maxChars: number) {
+  let out = "";
+  for (const n of nums) {
+    const text = pages[n - 1];
+    if (text === undefined) continue;
+    const chunk = `\n=== Page ${n} ===\n${text}\n`;
+    if (out.length + chunk.length > maxChars) {
+      out += `\n[... truncated ...]\n`;
+      break;
+    }
+    out += chunk;
+  }
+  return out;
+}
+
+const conceptsList = (o: Outline) =>
+  o.concepts.map((c) => `  - ${c.name} (id: ${c.id}) → ${c.color} ${PALETTE[c.color]}: ${c.definition}`).join("\n");
+
+// ---------------------------------------------------------------------------
+// Normalização da saída do LLM (nunca confiar cegamente no formato)
+
+const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 40) || "s";
+
+function normalizeOutline(o: Outline, numPages: number): Outline {
+  const colors = Object.keys(PALETTE) as PaletteColor[];
+  const used = new Set<string>();
+  const uniq = (base: string) => {
+    let id = slug(base);
+    for (let i = 2; used.has(id) || id === ASK_SECTION_ID; i++) id = `${slug(base)}-${i}`;
+    used.add(id);
+    return id;
+  };
+  return {
+    ...o,
+    tldr: o.tldr ?? [],
+    prerequisites: o.prerequisites ?? [],
+    glossary: o.glossary ?? [],
+    concepts: (o.concepts ?? []).map((c, i) => ({
+      ...c,
+      id: slug(c.id || c.name),
+      color: colors.includes(c.color) ? c.color : colors[i % colors.length],
+    })),
+    sections: (o.sections ?? []).map((s) => ({
+      ...s,
+      id: uniq(s.id || s.title),
+      pages: [...new Set((s.pages ?? []).filter((p) => p >= 1 && p <= numPages))].sort((a, b) => a - b),
+      cardPlans: s.cardPlans ?? [],
+    })),
+  };
+}
+
+function normalizeCards(raw: Card[], sectionId: string): Card[] {
+  const required: Record<Card["type"], (c: Card) => boolean> = {
+    note: (c) => !!c.body,
+    example: (c) => !!c.body,
+    svg: (c) => !!c.svg?.includes("<svg"),
+    mermaid: (c) => !!c.mermaid,
+    equation: (c) => !!c.equation?.latex,
+    widget: (c) => !!c.widgetHtml,
+  };
+  const stamp = Date.now().toString(36);
+  return (raw ?? [])
+    .filter((c) => c && required[c.type]?.(c))
+    .map((c, i) => ({ ...c, id: `${sectionId}-${stamp}-${i}`, sectionId }));
+}
+
+// ---------------------------------------------------------------------------
+// Estado dos jobs
+
+const running = new Map<string, AbortController>();
+const locks = new Map<string, Promise<unknown>>();
+
+/** Serializa as escritas em cards.json de um paper (seções terminam em paralelo). */
+function withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const prev = locks.get(id) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  locks.set(id, next.catch(() => {}));
+  return next;
+}
+
+export const isRunning = (id: string) => running.has(id);
+
+async function setMeta(id: string, patch: Partial<PaperMeta>) {
+  const meta = await store.patchMeta(id, patch);
+  bus.emit(id, { type: "meta", meta });
+  return meta;
+}
+
+async function addCards(id: string, sectionId: string, cards: Card[], replaceSection = false) {
+  await withLock(id, async () => {
+    const outline = await store.getOutline(id);
+    const order = new Map((outline?.sections ?? []).map((s, i) => [s.id, i]));
+    const rank = (c: Card) => order.get(c.sectionId) ?? Number.MAX_SAFE_INTEGER;
+    let all = await store.getCards(id);
+    if (replaceSection) all = all.filter((c) => c.sectionId !== sectionId);
+    all = [...all, ...cards].map((c, i) => ({ c, i }))
+      .sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i)
+      .map(({ c }) => c);
+    await store.saveCards(id, all);
+  });
+  bus.emit(id, { type: "cards", sectionId, cards });
+}
+
+// ---------------------------------------------------------------------------
+// Etapas
+
+async function plan(meta: PaperMeta, pages: string[], s: Settings, signal: AbortSignal): Promise<Outline> {
+  const paper = pagesText(pages, pages.map((_, i) => i + 1), config.maxPaperChars);
+  const prompt = fill(await loadPrompt("planner"), {
+    style: await styleGuide(s),
+    title: meta.title,
+    authors: meta.authors.join(", ") || "unknown",
+    paper,
+  });
+  const raw = await runStructured<Outline>(s.agent, {
+    prompt,
+    schema: OUTLINE_SCHEMA,
+    cwd: paperDir(meta.id),
+    label: "planner",
+    model: s.plannerModel || undefined,
+    signal,
+  });
+  return normalizeOutline(raw, pages.length);
+}
+
+async function generateSection(
+  meta: PaperMeta,
+  outline: Outline,
+  section: SectionPlan,
+  pages: string[],
+  s: Settings,
+  signal: AbortSignal,
+): Promise<Card[]> {
+  // páginas da seção (ou todas, se o planner não indicou)
+  const nums = section.pages.length ? section.pages : pages.map((_, i) => i + 1);
+  const prompt = fill(await loadPrompt("generator"), {
+    style: await styleGuide(s),
+    title: outline.title,
+    oneSentence: outline.oneSentence,
+    concepts: conceptsList(outline),
+    sectionList: outline.sections.map((x) => `"${x.title}"`).join(" → "),
+    sectionId: section.id,
+    sectionTitle: section.title,
+    sectionSummary: section.summary,
+    cardPlans: section.cardPlans.map((p, i) => `  ${i + 1}. [${p.type}] ${p.idea}`).join("\n"),
+    pages: pagesText(pages, nums, 80_000),
+  });
+  const out = await runStructured<{ cards: Card[] }>(s.agent, {
+    prompt,
+    schema: CARDS_SCHEMA,
+    cwd: paperDir(meta.id),
+    label: `section-${section.id}`,
+    model: s.generatorModel || undefined,
+    signal,
+  });
+  return normalizeCards(out.cards, section.id);
+}
+
+async function makeQuiz(meta: PaperMeta, outline: Outline, s: Settings, signal: AbortSignal) {
+  const prompt = fill(await loadPrompt("quiz"), {
+    language: s.language,
+    depth: s.depth,
+    title: outline.title,
+    oneSentence: outline.oneSentence,
+    tldr: outline.tldr.map((t) => `- ${t}`).join("\n"),
+    concepts: conceptsList(outline),
+    sections: outline.sections.map((x) => `- ${x.title}: ${x.summary}`).join("\n"),
+  });
+  const out = await runStructured<{ quiz: QuizQuestion[] }>(s.agent, {
+    prompt,
+    schema: QUIZ_SCHEMA,
+    cwd: paperDir(meta.id),
+    label: "quiz",
+    model: s.generatorModel || undefined,
+    signal,
+  });
+  return (out.quiz ?? []).filter((q) => q.options?.length >= 2 && q.answerIndex >= 0 && q.answerIndex < q.options.length);
+}
+
+// ---------------------------------------------------------------------------
+// API pública do pipeline
+
+/**
+ * Gera (ou retoma) a explicação completa. Seções que já têm cards são puladas,
+ * então um job cancelado/interrompido continua de onde parou.
+ */
+export async function explainPaper(id: string, opts: { force?: boolean } = {}) {
+  if (running.has(id)) throw new Error("Já existe uma geração em andamento para este paper");
+  const ctrl = new AbortController();
+  running.set(id, ctrl);
+  const { signal } = ctrl;
+  const log = (message: string) => bus.emit(id, { type: "log", message });
+
+  try {
+    if (opts.force) await store.resetExplanation(id);
+    const settings = await store.getSettings();
+    const meta = (await store.getMeta(id))!;
+    const pages = await store.getPages(id);
+
+    let outline = await store.getOutline(id);
+    if (!outline) {
+      await setMeta(id, { status: "planning", error: undefined, progress: undefined });
+      log(`Lendo o paper inteiro e planejando a explicação (${settings.agent})…`);
+      outline = await plan(meta, pages, settings, signal);
+      await store.saveOutline(id, outline);
+      bus.emit(id, { type: "outline", outline });
+    }
+
+    const existing = new Set((await store.getCards(id)).map((c) => c.sectionId));
+    const todo = outline.sections.filter((sec) => !existing.has(sec.id));
+    let done = outline.sections.length - todo.length;
+    await setMeta(id, { status: "generating", error: undefined, progress: { done, total: outline.sections.length } });
+
+    const limit = limiter(Math.max(1, settings.concurrency));
+    const errors: string[] = [];
+    await Promise.all(
+      todo.map((section) =>
+        limit(async () => {
+          if (signal.aborted) return;
+          bus.emit(id, { type: "section_status", sectionId: section.id, status: "running" });
+          try {
+            const cards = await generateSection(meta, outline!, section, pages, settings, signal);
+            await addCards(id, section.id, cards);
+            bus.emit(id, { type: "section_status", sectionId: section.id, status: "done" });
+          } catch (e: any) {
+            errors.push(`${section.title}: ${e.message}`);
+            bus.emit(id, { type: "section_status", sectionId: section.id, status: "error", error: e.message });
+          } finally {
+            done++;
+            await setMeta(id, { progress: { done, total: outline!.sections.length } });
+          }
+        }),
+      ),
+    );
+    if (signal.aborted) throw new Error("cancelado");
+
+    if (!(await store.getQuiz(id))) {
+      log("Criando quiz de compreensão…");
+      try {
+        const quiz = await makeQuiz(meta, outline, settings, signal);
+        await store.saveQuiz(id, quiz);
+        bus.emit(id, { type: "quiz", quiz });
+      } catch (e: any) {
+        log(`Quiz falhou: ${e.message}`);
+      }
+    }
+
+    await setMeta(id, {
+      status: errors.length ? "error" : "done",
+      error: errors.length ? `Algumas seções falharam (use "regenerar"): ${errors.join(" | ")}` : undefined,
+    });
+  } catch (e: any) {
+    console.error(`[pipeline] ${id}:`, e);
+    await setMeta(id, { status: e.message === "cancelado" ? "ready" : "error", error: e.message });
+  } finally {
+    running.delete(id);
+  }
+}
+
+export function cancel(id: string) {
+  running.get(id)?.abort();
+}
+
+export async function regenerateSection(id: string, sectionId: string) {
+  const outline = await store.getOutline(id);
+  const section = outline?.sections.find((s) => s.id === sectionId);
+  if (!outline || !section) throw new Error("Seção não encontrada");
+  const settings = await store.getSettings();
+  const meta = (await store.getMeta(id))!;
+  const pages = await store.getPages(id);
+  bus.emit(id, { type: "section_status", sectionId, status: "running" });
+  try {
+    const cards = await generateSection(meta, outline, section, pages, settings, new AbortController().signal);
+    await addCards(id, sectionId, cards, true);
+    bus.emit(id, { type: "snapshot", state: (await store.getState(id))! });
+    bus.emit(id, { type: "section_status", sectionId, status: "done" });
+  } catch (e: any) {
+    bus.emit(id, { type: "section_status", sectionId, status: "error", error: e.message });
+    throw e;
+  }
+}
+
+/** "Explique isto visualmente": gera cards para um trecho selecionado no PDF. */
+export async function askSelection(id: string, input: { quote: string; page: number; question?: string }) {
+  const settings = await store.getSettings();
+  const meta = (await store.getMeta(id))!;
+  const pages = await store.getPages(id);
+  const outline = await store.getOutline(id);
+  const page = Math.min(Math.max(1, Math.round(input.page)), pages.length);
+  const around = [page - 1, page, page + 1].filter((n) => n >= 1 && n <= pages.length);
+  const prompt = fill(await loadPrompt("ask"), {
+    style: await styleGuide(settings),
+    title: meta.title,
+    page,
+    quote: input.quote.slice(0, 2000),
+    question: input.question?.trim() ? `The reader's question: "${input.question.trim().slice(0, 1000)}"` : "",
+    concepts: outline ? conceptsList(outline) : "(none defined yet: pick colors from the palette)",
+    pages: pagesText(pages, around, 40_000),
+  });
+  bus.emit(id, { type: "section_status", sectionId: ASK_SECTION_ID, status: "running" });
+  try {
+    const out = await runStructured<{ cards: Card[] }>(settings.agent, {
+      prompt,
+      schema: CARDS_SCHEMA,
+      cwd: paperDir(id),
+      label: `ask-${Date.now()}`,
+      model: settings.generatorModel || undefined,
+    });
+    const cards = normalizeCards(out.cards, ASK_SECTION_ID).map((c) => ({
+      ...c,
+      anchor: c.anchor ?? { page, quote: input.quote.slice(0, 200) },
+    }));
+    await addCards(id, ASK_SECTION_ID, cards);
+    bus.emit(id, { type: "section_status", sectionId: ASK_SECTION_ID, status: "done" });
+    return cards;
+  } catch (e: any) {
+    bus.emit(id, { type: "section_status", sectionId: ASK_SECTION_ID, status: "error", error: e.message });
+    throw e;
+  }
+}
+
+export async function deleteCard(id: string, cardId: string) {
+  await withLock(id, async () => {
+    await store.saveCards(id, (await store.getCards(id)).filter((c) => c.id !== cardId));
+  });
+  bus.emit(id, { type: "snapshot", state: (await store.getState(id))! });
+}
+
+/** Ao subir o servidor, jobs que estavam rodando quando ele caiu voltam a "ready". */
+export async function recoverInterrupted() {
+  for (const m of await store.listPapers()) {
+    if (m.status === "planning" || m.status === "generating" || m.status === "ingesting") {
+      await store.patchMeta(m.id, { status: "ready", error: "Geração interrompida: clique em continuar." });
+    }
+  }
+}

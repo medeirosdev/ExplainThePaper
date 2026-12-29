@@ -1,0 +1,15 @@
+{
+  "name": "explainthepaper",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "dev": "npm run dev --workspace @etp/server & npm run dev --workspace @etp/web; wait",
+    "dev:server": "npm run dev --workspace @etp/server",
+    "dev:web": "npm run dev --workspace @etp/web",
+    "build": "npm run build --workspace @etp/web",
+    "start": "npm run start --workspace @etp/server",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}
