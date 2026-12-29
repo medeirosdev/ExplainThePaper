@@ -70,6 +70,12 @@ export interface SectionLive {
   error?: string;
 }
 
+/** Item da biblioteca: meta + prévia (primeiro desenho SVG gerado). */
+export interface PaperListItem extends PaperMeta {
+  cardCount: number;
+  preview?: string;
+}
+
 export interface Concept {
   id: string;
   name: string;

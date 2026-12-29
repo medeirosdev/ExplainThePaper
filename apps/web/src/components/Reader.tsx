@@ -4,6 +4,7 @@ import { usePaperStream } from "../usePaperStream";
 import { ExplainPane, type ExplainHandle } from "./ExplainPane";
 import { PdfPane, type PdfHandle } from "./PdfPane";
 import { SplitPane } from "./SplitPane";
+import { Icon } from "./Icon";
 
 const STATUS_LABEL: Record<string, string> = {
   ingesting: "importando",
@@ -43,7 +44,7 @@ export function Reader({ id, onBack, onSettings }: { id: string; onBack: () => v
     <div className="reader">
       <header className="topbar">
         <button className="icon-btn" onClick={onBack} title="Biblioteca">
-          ←
+          <Icon name="back" />
         </button>
         <div className="topbar-title">
           <h1 title={meta.title}>{meta.title}</h1>
@@ -94,7 +95,7 @@ export function Reader({ id, onBack, onSettings }: { id: string; onBack: () => v
           )
         )}
         <button className="icon-btn" onClick={onSettings} title="Configurações">
-          ⚙
+          <Icon name="settings" />
         </button>
       </header>
       {meta.error && !busy && <div className="banner error">{meta.error}</div>}

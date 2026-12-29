@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { Card } from "@etp/shared";
 import { inline } from "../lib/render";
 import { EquationBody, MarkdownBody, MermaidBody, SvgBody, WidgetBody } from "./bodies";
+import { Icon } from "../components/Icon";
 
 const TYPE_LABEL: Record<Card["type"], string> = {
   note: "ideia",
@@ -74,14 +75,14 @@ export function CardView({
             </button>
           )}
           <button className="icon-btn" title={expanded ? "Fechar" : "Ampliar"} onClick={() => setExpanded((v) => !v)}>
-            {expanded ? "✕" : "⤢"}
+            <Icon name={expanded ? "close" : "expand"} size={15} />
           </button>
           <button className="icon-btn" title="Baixar" onClick={() => download(card)}>
-            ⤓
+            <Icon name="download" size={15} />
           </button>
           {onDelete && (
             <button className="icon-btn" title="Remover card" onClick={onDelete}>
-              🗑
+              <Icon name="trash" size={15} />
             </button>
           )}
         </div>
@@ -114,7 +115,7 @@ export function SkeletonCard({ idea, type }: { idea: string; type: Card["type"] 
         <div className="skeleton-line" style={{ width: "40%" }} />
       </header>
       <div className="skeleton-canvas">
-        <span className="skeleton-pen">✎</span>
+        <span className="skeleton-pen"><Icon name="pen" size={26} /></span>
         <p>{idea}</p>
       </div>
     </div>

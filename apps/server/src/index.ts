@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { serve } from "@hono/node-server";
-import type { Settings, StreamEvent } from "@etp/shared";
+import type { PaperListItem, Settings, StreamEvent } from "@etp/shared";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { detectAgents } from "./agents/runner.ts";
@@ -65,7 +65,16 @@ app.put("/api/settings", async (c) => {
 });
 
 // --- biblioteca -------------------------------------------------------------
-app.get("/api/papers", async (c) => c.json(await store.listPapers()));
+app.get("/api/papers", async (c) => {
+  const metas = await store.listPapers();
+  const items: PaperListItem[] = await Promise.all(
+    metas.map(async (m) => {
+      const cards = await store.getCards(m.id);
+      return { ...m, cardCount: cards.length, preview: cards.find((x) => x.type === "svg")?.svg };
+    }),
+  );
+  return c.json(items);
+});
 
 app.post("/api/papers/arxiv", async (c) => {
   const { input } = await c.req.json<{ input: string }>();

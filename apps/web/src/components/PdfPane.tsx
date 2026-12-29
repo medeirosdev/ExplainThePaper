@@ -3,6 +3,7 @@ import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/TextLayer.css";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import { escapeHtml } from "../lib/render";
+import { Icon } from "./Icon";
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
 
@@ -215,7 +216,7 @@ export const PdfPane = forwardRef<PdfHandle, Props>(function PdfPane({ url, onPa
               onKeyDown={(e) => e.key === "Enter" && submitAsk()}
             />
             <button className="btn primary" onClick={submitAsk}>
-              ✨ Explicar visualmente
+              <Icon name="sparkles" /> Explicar visualmente
             </button>
           </div>
         )}

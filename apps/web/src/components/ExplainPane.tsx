@@ -3,6 +3,7 @@ import { PALETTE, type Card, type Outline, type PaperState, type QuizQuestion } 
 import { CardView, SkeletonCard } from "../cards/CardView";
 import { inline } from "../lib/render";
 import type { StreamState } from "../usePaperStream";
+import { Icon } from "./Icon";
 
 export interface ExplainHandle {
   showPage(page: number): void;
@@ -54,7 +55,7 @@ function GenStatus({ state, stream, now }: { state: PaperState; stream: StreamSt
       : Math.ceil(remaining / Math.max(1, runningN)) * TYPICAL_SECTION_MS - elapsed;
   return (
     <div className="gen-status">
-      <span className="skeleton-pen small">✎</span>
+      <span className="skeleton-pen small"><Icon name="pen" size={20} /></span>
       <div>
         <strong>
           {done}/{total} seções prontas
@@ -232,18 +233,18 @@ export const ExplainPane = forwardRef<ExplainHandle, Props>(function ExplainPane
           <>
             {!outline && meta.status !== "planning" && (
               <div className="empty-state">
-                <div className="empty-art">✎</div>
+                <div className="empty-art"><Icon name="pen" size={54} strokeWidth={1.4} /></div>
                 <h3>Pronto para explicar</h3>
                 <p>O agente vai ler o paper inteiro, planejar a história e desenhar cada parte.</p>
                 <button className="btn primary big" onClick={() => onExplain(false)}>
-                  ✨ Gerar explicação visual
+                  <Icon name="sparkles" size={18} /> Gerar explicação visual
                 </button>
               </div>
             )}
 
             {meta.status === "planning" && (
               <div className="empty-state">
-                <div className="empty-art spin">✎</div>
+                <div className="empty-art spin"><Icon name="pen" size={54} strokeWidth={1.4} /></div>
                 <h3>Lendo o paper inteiro…</h3>
                 <p>
                   O agente está planejando a história, os conceitos e as cores.
@@ -299,7 +300,7 @@ export const ExplainPane = forwardRef<ExplainHandle, Props>(function ExplainPane
                       disabled={st?.status === "running"}
                       onClick={() => onRegenerate(s.id)}
                     >
-                      ↻
+                      <Icon name="refresh" size={15} />
                     </button>
                   </h3>
                   <p className="section-summary" dangerouslySetInnerHTML={{ __html: inline(s.summary) }} />

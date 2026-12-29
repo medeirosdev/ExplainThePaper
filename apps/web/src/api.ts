@@ -1,4 +1,4 @@
-import type { PaperMeta, PaperState, Settings, AgentKind } from "@etp/shared";
+import type { AgentKind, PaperListItem, PaperMeta, PaperState, Settings } from "@etp/shared";
 
 /**
  * Base da API. Vazio = mesma origem (dev com proxy do Vite, ou servido pelo backend).
@@ -24,7 +24,7 @@ export const api = {
   settings: () => req<Settings>("/api/settings"),
   saveSettings: (s: Partial<Settings>) => req<Settings>("/api/settings", json("PUT", s)),
 
-  papers: () => req<PaperMeta[]>("/api/papers"),
+  papers: () => req<PaperListItem[]>("/api/papers"),
   paper: (id: string) => req<PaperState & { running: boolean }>(`/api/papers/${id}`),
   addArxiv: (input: string) => req<PaperMeta>("/api/papers/arxiv", json("POST", { input })),
   upload: (file: File) => {
