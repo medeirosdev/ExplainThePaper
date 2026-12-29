@@ -57,6 +57,17 @@ export interface PaperMeta {
   error?: string;
   /** Seções concluídas / total (durante a geração). */
   progress?: { done: number; total: number };
+  /** Quando a fase atual (planning/generating) começou (ISO). */
+  phaseStartedAt?: string;
+}
+
+export type SectionStatus = "queued" | "running" | "done" | "error";
+
+export interface SectionLive {
+  status: SectionStatus;
+  /** ms epoch de quando começou a ser desenhada */
+  startedAt?: number;
+  error?: string;
 }
 
 export interface Concept {
@@ -134,6 +145,8 @@ export interface PaperState {
   outline?: Outline;
   cards: Card[];
   quiz?: QuizQuestion[];
+  /** Estado ao vivo das seções (só existe enquanto o servidor está gerando). */
+  live?: Record<string, SectionLive>;
 }
 
 /** Eventos enviados por SSE ao frontend. */
@@ -142,7 +155,7 @@ export type StreamEvent =
   | { type: "meta"; meta: PaperMeta }
   | { type: "outline"; outline: Outline }
   | { type: "cards"; sectionId: string; cards: Card[] }
-  | { type: "section_status"; sectionId: string; status: "pending" | "running" | "done" | "error"; error?: string }
+  | ({ type: "section_status"; sectionId: string } & SectionLive)
   | { type: "quiz"; quiz: QuizQuestion[] }
   | { type: "log"; message: string };
 

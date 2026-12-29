@@ -15,6 +15,7 @@ import {
   cancel,
   deleteCard,
   explainPaper,
+  getLive,
   isRunning,
   recoverInterrupted,
   regenerateSection,
@@ -81,7 +82,7 @@ app.post("/api/papers/upload", async (c) => {
 
 app.get("/api/papers/:id", async (c) => {
   const state = await store.getState(paperId(c));
-  return state ? c.json({ ...state, running: isRunning(paperId(c)) }) : c.json({ error: "não encontrado" }, 404);
+  return state ? c.json({ ...state, live: getLive(paperId(c)), running: isRunning(paperId(c)) }) : c.json({ error: "não encontrado" }, 404);
 });
 
 app.get("/api/papers/:id/pdf", async (c) => {
@@ -148,7 +149,7 @@ app.get("/api/papers/:id/events", (c) => {
       wake?.();
     });
     const state = await store.getState(id);
-    if (state) await stream.writeSSE({ data: JSON.stringify({ type: "snapshot", state }) });
+    if (state) await stream.writeSSE({ data: JSON.stringify({ type: "snapshot", state: { ...state, live: getLive(id) } }) });
     while (!stream.aborted) {
       if (!queue.length) {
         // espera um evento ou envia um ping a cada 20s para manter a conexão viva

@@ -286,3 +286,14 @@ mark.pdf-hl { background: #ffd16688; color: transparent; border-radius: 2px; box
 @keyframes wiggle { 0%, 100% { transform: rotate(-8deg) translateX(0); } 50% { transform: rotate(8deg) translateX(6px); } }
 @keyframes flash { 50% { background: #ffd166cc; } }
 .toast { transform: translateX(-50%); }
+
+/* status de geração */
+.gen-status { position: sticky; top: -22px; z-index: 5; display: flex; gap: 12px; align-items: center; padding: 10px 16px; margin-bottom: 18px;
+  background: #161a22ee; backdrop-filter: blur(6px); border: 1px solid var(--line-2); border-radius: 12px; }
+.gen-status div { display: flex; flex-direction: column; line-height: 1.35; }
+.gen-status span { color: var(--muted); font-size: 12.5px; }
+.skeleton-pen.small { font-size: 24px; }
+.section-live { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 12.5px; margin: -6px 0 10px 32px; }
+.section-queued { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--faint); font-size: 12.5px; margin: -6px 0 0 32px;
+  padding: 10px 12px; border: 1px dashed var(--line-2); border-radius: 10px; }
+.timer { font-variant-numeric: tabular-nums; color: var(--fg); font-weight: 600; }

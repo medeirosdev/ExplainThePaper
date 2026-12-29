@@ -1,12 +1,10 @@
 import { useEffect, useReducer } from "react";
-import type { Card, PaperState, StreamEvent } from "@etp/shared";
+import type { Card, PaperState, SectionLive, StreamEvent } from "@etp/shared";
 import { api } from "./api";
-
-export type SectionStatus = "pending" | "running" | "done" | "error";
 
 export interface StreamState {
   state?: PaperState;
-  sectionStatus: Record<string, { status: SectionStatus; error?: string }>;
+  sectionStatus: Record<string, SectionLive>;
   logs: string[];
   connected: boolean;
 }
@@ -23,7 +21,7 @@ function reducer(s: StreamState, a: Action): StreamState {
   const e = a.event;
   switch (e.type) {
     case "snapshot":
-      return { ...s, state: e.state };
+      return { ...s, state: e.state, sectionStatus: e.state.live ?? s.sectionStatus };
     case "meta":
       return s.state ? { ...s, state: { ...s.state, meta: e.meta } } : s;
     case "outline":
@@ -33,7 +31,10 @@ function reducer(s: StreamState, a: Action): StreamState {
     case "quiz":
       return s.state ? { ...s, state: { ...s.state, quiz: e.quiz } } : s;
     case "section_status":
-      return { ...s, sectionStatus: { ...s.sectionStatus, [e.sectionId]: { status: e.status, error: e.error } } };
+      return {
+        ...s,
+        sectionStatus: { ...s.sectionStatus, [e.sectionId]: { status: e.status, startedAt: e.startedAt, error: e.error } },
+      };
     case "log":
       return { ...s, logs: [...s.logs.slice(-30), e.message] };
   }

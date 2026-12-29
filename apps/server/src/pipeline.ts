@@ -10,7 +10,9 @@ import {
   type PaletteColor,
   type PaperMeta,
   type QuizQuestion,
+  type SectionLive,
   type SectionPlan,
+  type SectionStatus,
   type Settings,
 } from "@etp/shared";
 import { limiter, runStructured } from "./agents/runner.ts";
@@ -128,6 +130,23 @@ function withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
 }
 
 export const isRunning = (id: string) => running.has(id);
+
+/** Estado ao vivo das seções por paper, para quem conectar (ou recarregar) no meio da geração. */
+const live = new Map<string, Record<string, SectionLive>>();
+export const getLive = (id: string) => live.get(id) ?? {};
+
+function setSection(id: string, sectionId: string, status: SectionStatus, error?: string) {
+  const map = live.get(id) ?? {};
+  const startedAt = status === "running" ? Date.now() : map[sectionId]?.startedAt;
+  map[sectionId] = { status, startedAt, error };
+  live.set(id, map);
+  bus.emit(id, { type: "section_status", sectionId, ...map[sectionId] });
+}
+
+async function snapshot(id: string) {
+  const state = (await store.getState(id))!;
+  bus.emit(id, { type: "snapshot", state: { ...state, live: getLive(id) } });
+}
 
 async function setMeta(id: string, patch: Partial<PaperMeta>) {
   const meta = await store.patchMeta(id, patch);
@@ -248,7 +267,7 @@ export async function explainPaper(id: string, opts: { force?: boolean } = {}) {
 
     let outline = await store.getOutline(id);
     if (!outline) {
-      await setMeta(id, { status: "planning", error: undefined, progress: undefined });
+      await setMeta(id, { status: "planning", error: undefined, progress: undefined, phaseStartedAt: new Date().toISOString() });
       log(`Lendo o paper inteiro e planejando a explicação (${settings.agent})…`);
       outline = await plan(meta, pages, settings, signal);
       await store.saveOutline(id, outline);
@@ -258,7 +277,14 @@ export async function explainPaper(id: string, opts: { force?: boolean } = {}) {
     const existing = new Set((await store.getCards(id)).map((c) => c.sectionId));
     const todo = outline.sections.filter((sec) => !existing.has(sec.id));
     let done = outline.sections.length - todo.length;
-    await setMeta(id, { status: "generating", error: undefined, progress: { done, total: outline.sections.length } });
+    live.set(id, {});
+    for (const sec of todo) setSection(id, sec.id, "queued");
+    await setMeta(id, {
+      status: "generating",
+      error: undefined,
+      progress: { done, total: outline.sections.length },
+      phaseStartedAt: new Date().toISOString(),
+    });
 
     const limit = limiter(Math.max(1, settings.concurrency));
     const errors: string[] = [];
@@ -266,14 +292,14 @@ export async function explainPaper(id: string, opts: { force?: boolean } = {}) {
       todo.map((section) =>
         limit(async () => {
           if (signal.aborted) return;
-          bus.emit(id, { type: "section_status", sectionId: section.id, status: "running" });
+          setSection(id, section.id, "running");
           try {
             const cards = await generateSection(meta, outline!, section, pages, settings, signal);
             await addCards(id, section.id, cards);
-            bus.emit(id, { type: "section_status", sectionId: section.id, status: "done" });
+            setSection(id, section.id, "done");
           } catch (e: any) {
             errors.push(`${section.title}: ${e.message}`);
-            bus.emit(id, { type: "section_status", sectionId: section.id, status: "error", error: e.message });
+            setSection(id, section.id, "error", e.message);
           } finally {
             done++;
             await setMeta(id, { progress: { done, total: outline!.sections.length } });
@@ -303,6 +329,9 @@ export async function explainPaper(id: string, opts: { force?: boolean } = {}) {
     await setMeta(id, { status: e.message === "cancelado" ? "ready" : "error", error: e.message });
   } finally {
     running.delete(id);
+    // tira as seções que ficaram "na fila" (cancelamento) do estado ao vivo
+    const map = live.get(id);
+    if (map) for (const [k, v] of Object.entries(map)) if (v.status === "queued" || v.status === "running") delete map[k];
   }
 }
 
@@ -317,14 +346,14 @@ export async function regenerateSection(id: string, sectionId: string) {
   const settings = await store.getSettings();
   const meta = (await store.getMeta(id))!;
   const pages = await store.getPages(id);
-  bus.emit(id, { type: "section_status", sectionId, status: "running" });
+  setSection(id, sectionId, "running");
   try {
     const cards = await generateSection(meta, outline, section, pages, settings, new AbortController().signal);
     await addCards(id, sectionId, cards, true);
-    bus.emit(id, { type: "snapshot", state: (await store.getState(id))! });
-    bus.emit(id, { type: "section_status", sectionId, status: "done" });
+    setSection(id, sectionId, "done");
+    await snapshot(id);
   } catch (e: any) {
-    bus.emit(id, { type: "section_status", sectionId, status: "error", error: e.message });
+    setSection(id, sectionId, "error", e.message);
     throw e;
   }
 }
@@ -346,7 +375,7 @@ export async function askSelection(id: string, input: { quote: string; page: num
     concepts: outline ? conceptsList(outline) : "(none defined yet: pick colors from the palette)",
     pages: pagesText(pages, around, 40_000),
   });
-  bus.emit(id, { type: "section_status", sectionId: ASK_SECTION_ID, status: "running" });
+  setSection(id, ASK_SECTION_ID, "running");
   try {
     const out = await runStructured<{ cards: Card[] }>(settings.agent, {
       prompt,
@@ -360,10 +389,10 @@ export async function askSelection(id: string, input: { quote: string; page: num
       anchor: c.anchor ?? { page, quote: input.quote.slice(0, 200) },
     }));
     await addCards(id, ASK_SECTION_ID, cards);
-    bus.emit(id, { type: "section_status", sectionId: ASK_SECTION_ID, status: "done" });
+    setSection(id, ASK_SECTION_ID, "done");
     return cards;
   } catch (e: any) {
-    bus.emit(id, { type: "section_status", sectionId: ASK_SECTION_ID, status: "error", error: e.message });
+    setSection(id, ASK_SECTION_ID, "error", e.message);
     throw e;
   }
 }
@@ -372,7 +401,7 @@ export async function deleteCard(id: string, cardId: string) {
   await withLock(id, async () => {
     await store.saveCards(id, (await store.getCards(id)).filter((c) => c.id !== cardId));
   });
-  bus.emit(id, { type: "snapshot", state: (await store.getState(id))! });
+  await snapshot(id);
 }
 
 /** Ao subir o servidor, jobs que estavam rodando quando ele caiu voltam a "ready". */

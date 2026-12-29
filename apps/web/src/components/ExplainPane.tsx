@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { PALETTE, type Card, type Outline, type PaperState, type QuizQuestion } from "@etp/shared";
 import { CardView, SkeletonCard } from "../cards/CardView";
 import { inline } from "../lib/render";
@@ -18,6 +18,57 @@ interface Props {
 }
 
 const ASK = "ask";
+/** Tempo típico de uma seção (usado na estimativa até a primeira terminar). */
+const TYPICAL_SECTION_MS = 130_000;
+
+function useNow(active: boolean) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [active]);
+  return now;
+}
+
+const fmt = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+function GenStatus({ state, stream, now }: { state: PaperState; stream: StreamState; now: number }) {
+  const { meta, outline } = state;
+  if (meta.status !== "generating" || !outline) return null;
+  const st = Object.entries(stream.sectionStatus).filter(([k]) => k !== ASK);
+  const runningN = st.filter(([, v]) => v.status === "running").length;
+  const queuedN = st.filter(([, v]) => v.status === "queued").length;
+  const done = meta.progress?.done ?? 0;
+  const total = meta.progress?.total ?? outline.sections.length;
+  const started = meta.phaseStartedAt ? Date.parse(meta.phaseStartedAt) : now;
+  const elapsed = now - started;
+  const remaining = total - done;
+  // depois da 1ª seção, usa o ritmo real; antes, uma estimativa pelo tempo típico
+  const eta =
+    done > 0
+      ? (elapsed / done) * remaining
+      : Math.ceil(remaining / Math.max(1, runningN)) * TYPICAL_SECTION_MS - elapsed;
+  return (
+    <div className="gen-status">
+      <span className="skeleton-pen small">✎</span>
+      <div>
+        <strong>
+          {done}/{total} seções prontas
+        </strong>
+        <span>
+          {runningN > 0 && `${runningN} desenhando agora`}
+          {queuedN > 0 && ` · ${queuedN} na fila`}
+          {` · ${fmt(elapsed)} decorridos`}
+          {remaining > 0 && ` · ~${Math.max(1, Math.round(eta / 60000))} min restantes`}
+        </span>
+      </div>
+    </div>
+  );
+}
 
 function Overview({ outline }: { outline: Outline }) {
   return (
@@ -150,6 +201,7 @@ export const ExplainPane = forwardRef<ExplainHandle, Props>(function ExplainPane
   }));
 
   const busy = meta.status === "planning" || meta.status === "generating";
+  const now = useNow(busy || Object.values(stream.sectionStatus).some((v) => v.status === "running"));
   const askStatus = stream.sectionStatus[ASK]?.status;
   const askCards = bySection.get(ASK) ?? [];
 
@@ -192,11 +244,19 @@ export const ExplainPane = forwardRef<ExplainHandle, Props>(function ExplainPane
             {meta.status === "planning" && (
               <div className="empty-state">
                 <div className="empty-art spin">✎</div>
-                <h3>Lendo o paper…</h3>
-                <p>{stream.logs.at(-1) ?? "Planejando a explicação."}</p>
+                <h3>Lendo o paper inteiro…</h3>
+                <p>
+                  O agente está planejando a história, os conceitos e as cores.
+                  <br />
+                  <span className="timer">
+                    {meta.phaseStartedAt ? fmt(now - Date.parse(meta.phaseStartedAt)) : "…"}
+                  </span>{" "}
+                  · costuma levar 1–3 min
+                </p>
               </div>
             )}
 
+            <GenStatus state={state} stream={stream} now={now} />
             {outline && <Overview outline={outline} />}
 
             {(askCards.length > 0 || askStatus === "running") && (
@@ -214,7 +274,8 @@ export const ExplainPane = forwardRef<ExplainHandle, Props>(function ExplainPane
             {outline?.sections.map((s, i) => {
               const secCards = bySection.get(s.id) ?? [];
               const st = stream.sectionStatus[s.id];
-              const running = st?.status === "running" || (busy && !secCards.length && st?.status !== "error");
+              const running = st?.status === "running";
+              const queued = !running && st?.status !== "error" && !secCards.length && (st?.status === "queued" || busy);
               return (
                 <section
                   key={s.id}
@@ -243,7 +304,23 @@ export const ExplainPane = forwardRef<ExplainHandle, Props>(function ExplainPane
                   </h3>
                   <p className="section-summary" dangerouslySetInnerHTML={{ __html: inline(s.summary) }} />
                   {st?.status === "error" && <div className="render-error">Falhou: {st.error}</div>}
-                  {secCards.length > 0 && st?.status !== "running"
+                  {running && (
+                    <div className="section-live">
+                      <span className="pulse" /> desenhando há {fmt(now - (st?.startedAt ?? now))}
+                      <span className="muted"> · cada seção leva ~1–3 min</span>
+                    </div>
+                  )}
+                  {queued && (
+                    <div className="section-queued">
+                      na fila · {s.cardPlans.length} cards planejados:{" "}
+                      {s.cardPlans.map((p, j) => (
+                        <span key={j} className={`card-type t-${p.type}`}>
+                          {p.type}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {secCards.length > 0 && !running
                     ? secCards.map((c) => <CardView key={c.id} card={c} onAnchor={onAnchor} onDelete={() => onDeleteCard(c.id)} />)
                     : running
                       ? s.cardPlans.map((p, j) => <SkeletonCard key={j} type={p.type} idea={p.idea} />)
