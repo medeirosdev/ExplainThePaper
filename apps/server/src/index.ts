@@ -210,7 +210,13 @@ app.get("*", async (c) => {
   }
   try {
     const data = await fs.readFile(file);
-    return c.body(data, 200, { "content-type": MIME[path.extname(file)] ?? "application/octet-stream" });
+    // index.html nunca em cache (senão o navegador mostra a versão antiga depois de um build);
+    // arquivos com hash no nome (assets/) podem ficar em cache para sempre.
+    const cache = file.includes(`${path.sep}assets${path.sep}`) ? "public, max-age=31536000, immutable" : "no-cache";
+    return c.body(data, 200, {
+      "content-type": MIME[path.extname(file)] ?? "application/octet-stream",
+      "cache-control": cache,
+    });
   } catch {
     return c.text("Frontend não compilado. Em dev use `npm run dev` e abra http://localhost:5173", 404);
   }
