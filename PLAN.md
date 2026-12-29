@@ -108,10 +108,13 @@ Regras de estilo (ver `apps/server/prompts/style.md`):
   - agente (Claude/Antigravity, com detecção de instalação);
   - modelo do planner e modelo dos desenhos (separados);
   - idioma, profundidade (intuitiva/graduação/especialista) e concorrência.
-- 🔜 **Chat por card**: "simplifique", "outro exemplo", "desenhe de outro jeito".
-- 🔜 **Modo apresentação**: os cards viram slides em tela cheia, com navegação por teclado.
-- 🔜 **Exportar**: HTML único autocontido (para compartilhar), PDF "paper explicado" e Markdown/Obsidian.
-- 🔜 Atalhos: `j/k` para navegar entre cards, `e` para explicar a seleção, `/` para buscar.
+- ✅ **Refazer card**: "simplifique", "outro exemplo", "redesenhe", "torne interativo" ou uma instrução livre.
+- ✅ **Modo apresentação**: os cards viram slides em tela cheia, com navegação por teclado.
+- ✅ **Exportar HTML** único, com fontes embutidas, que abre offline. 🔜 PDF "paper explicado" e Markdown/Obsidian.
+- ✅ Atalhos: `j/k` entre cards, `p` apresentar, `e/g/q` abas, `?` ajuda.
+- ✅ Página inicial com ilustração animada e biblioteca com miniaturas das ilustrações geradas.
+- ✅ Progresso real da geração: seções em andamento e na fila, cronômetro e estimativa.
+- ✅ Testes unitários (`npm test`) para ingestão e normalização da saída do LLM.
 - 💡 **Narração** (TTS) de cada seção, no estilo podcast/vídeo explicativo.
 - 💡 **Flashcards** (exportar para Anki) a partir do glossário e do quiz.
 - 💡 **Mapa de pré-requisitos** (grafo) com links para explicações curtas de cada conceito.
@@ -144,8 +147,8 @@ apps/desktop        (🔜) Tauri
 1. **Qualidade visual**: rodar em 5 papers de áreas diferentes, revisar os cards e ajustar `style.md`
    com exemplos bons (*few-shot*).
 2. **Crítico visual** com screenshot (Playwright), porque é o que mais aumenta a qualidade.
-3. Card **Excalidraw** e chat por card.
-4. **Exportar** HTML e o **modo apresentação**.
+3. Card **Excalidraw**.
+4. Figuras do paper anotadas.
 5. **Tauri**: sidecar, ícones e instaladores (AppImage/deb, dmg, msi).
 6. Streaming card a card via MCP e figuras do paper.
 
