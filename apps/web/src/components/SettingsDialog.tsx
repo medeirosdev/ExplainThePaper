@@ -46,7 +46,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             />
           </label>
           <label className="field">
-            <span>Modelo dos desenhos</span>
+            <span>Modelo das ilustrações</span>
             <input
               placeholder={s.agent === "claude" ? "padrão (ex: sonnet)" : "padrão do agy"}
               value={s.generatorModel}

@@ -1,4 +1,6 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { exportHtml } from "../lib/export";
+import { Presenter } from "./Presenter";
 import { api } from "../api";
 import { usePaperStream } from "../usePaperStream";
 import { ExplainPane, type ExplainHandle } from "./ExplainPane";
@@ -22,6 +24,9 @@ export function Reader({ id, onBack, onSettings }: { id: string; onBack: () => v
   const [follow, setFollow] = useState(() => localStorage.getItem("etp.follow") !== "0");
   const [toast, setToast] = useState<string>();
   const [confirmRedo, setConfirmRedo] = useState(false);
+  const [presenting, setPresenting] = useState(false);
+  const [help, setHelp] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const followRef = useRef(follow);
   followRef.current = follow;
 
@@ -34,6 +39,41 @@ export function Reader({ id, onBack, onSettings }: { id: string; onBack: () => v
   const onPageChange = useCallback((page: number) => {
     if (followRef.current) explain.current?.showPage(page);
   }, []);
+
+  const doExport = async () => {
+    if (!stream.state) return;
+    setExporting(true);
+    try {
+      const node = await explain.current?.renderedNode();
+      if (node) await exportHtml(stream.state, node);
+    } catch (e: any) {
+      notify(`Falha ao exportar: ${e.message}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  // atalhos de teclado (ignorados enquanto se digita)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target;
+      const typing = t instanceof Element && !!t.closest("input, textarea, select, [contenteditable]");
+      if (presenting || e.ctrlKey || e.metaKey || e.altKey || typing) return;
+      const k = e.key;
+      if (k === "j") explain.current?.step(1);
+      else if (k === "k") explain.current?.step(-1);
+      else if (k === "p" && stream.state?.cards.length) setPresenting(true);
+      else if (k === "g") explain.current?.setTab("glossary");
+      else if (k === "q") explain.current?.setTab("quiz");
+      else if (k === "e") explain.current?.setTab("explain");
+      else if (k === "?") setHelp((v) => !v);
+      else if (k === "Escape") setHelp(false);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [presenting, stream.state?.cards.length]);
 
   const state = stream.state;
   if (!state) return <div className="loading-box full">carregando…</div>;
@@ -74,6 +114,19 @@ export function Reader({ id, onBack, onSettings }: { id: string; onBack: () => v
           />
           seguir PDF
         </label>
+        {state.cards.length > 0 && (
+          <>
+            <button className="icon-btn" title="Apresentar (p)" onClick={() => setPresenting(true)}>
+              <Icon name="play" />
+            </button>
+            <button className="icon-btn" title="Exportar como HTML" disabled={exporting} onClick={doExport}>
+              {exporting ? <span className="spinner small" /> : <Icon name="share" />}
+            </button>
+          </>
+        )}
+        <button className="icon-btn" title="Atalhos (?)" onClick={() => setHelp(true)}>
+          <Icon name="keyboard" />
+        </button>
         {busy ? (
           <button className="btn" onClick={() => guard(api.cancel(id))}>
             Parar
@@ -120,11 +173,42 @@ export function Reader({ id, onBack, onSettings }: { id: string; onBack: () => v
             onAnchor={(page, quote) => pdf.current?.goTo(page, quote)}
             onRegenerate={(sid) => guard(api.regenerate(id, sid))}
             onDeleteCard={(cid) => guard(api.deleteCard(id, cid))}
+            onRefineCard={(cid, instruction) => guard(api.refine(id, cid, instruction))}
             onExplain={(force) => guard(api.explain(id, force))}
           />
         }
       />
       {toast && <div className="toast">{toast}</div>}
+      {presenting && <Presenter state={state} onClose={() => setPresenting(false)} />}
+      {help && (
+        <div className="modal-backdrop" onClick={() => setHelp(false)}>
+          <div className="dialog shortcuts" onClick={(e) => e.stopPropagation()}>
+            <h2>Atalhos de teclado</h2>
+            <dl>
+              {[
+                ["j / k", "próximo / anterior card"],
+                ["p", "modo apresentação"],
+                ["e / g / q", "abas Explicação, Glossário e Quiz"],
+                ["selecionar texto", "explicar o trecho visualmente"],
+                ["?", "mostrar esta ajuda"],
+                ["Esc", "fechar"],
+              ].map(([k, v]) => (
+                <div key={k}>
+                  <dt>
+                    {k.split(" / ").map((x, i) => (
+                      <span key={i}>
+                        {i > 0 && " / "}
+                        <kbd>{x}</kbd>
+                      </span>
+                    ))}
+                  </dt>
+                  <dd>{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

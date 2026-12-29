@@ -163,6 +163,7 @@ export type StreamEvent =
   | { type: "cards"; sectionId: string; cards: Card[] }
   | ({ type: "section_status"; sectionId: string } & SectionLive)
   | { type: "quiz"; quiz: QuizQuestion[] }
+  | { type: "card_busy"; cardId: string; busy: boolean; error?: string }
   | { type: "log"; message: string };
 
 // ---------------------------------------------------------------------------

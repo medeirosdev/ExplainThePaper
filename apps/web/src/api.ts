@@ -39,6 +39,8 @@ export const api = {
   regenerate: (id: string, sectionId: string) => req(`/api/papers/${id}/sections/${sectionId}/regenerate`, json("POST", {})),
   ask: (id: string, quote: string, page: number, question?: string) =>
     req(`/api/papers/${id}/ask`, json("POST", { quote, page, question })),
+  refine: (id: string, cardId: string, instruction: string) =>
+    req(`/api/papers/${id}/cards/${cardId}/refine`, json("POST", { instruction })),
   deleteCard: (id: string, cardId: string) => req(`/api/papers/${id}/cards/${cardId}`, { method: "DELETE" }),
 
   pdfUrl: (id: string) => `${BASE}/api/papers/${id}/pdf`,

@@ -101,12 +101,6 @@ export function HeroArt() {
           </div>
         </div>
       </div>
-
-      <svg className="hero-arrow" viewBox="0 0 160 90">
-        <path d="M8 70 C 40 20, 100 10, 150 34" />
-        <path d="M138 22 L151 34 L134 40" />
-      </svg>
-      <span className="hero-note">aha!</span>
     </div>
   );
 }

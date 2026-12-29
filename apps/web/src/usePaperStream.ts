@@ -5,6 +5,8 @@ import { api } from "./api";
 export interface StreamState {
   state?: PaperState;
   sectionStatus: Record<string, SectionLive>;
+  /** cards sendo refeitos (ou que falharam ao refazer) */
+  busyCards: Record<string, { busy: boolean; error?: string }>;
   logs: string[];
   connected: boolean;
 }
@@ -35,6 +37,8 @@ function reducer(s: StreamState, a: Action): StreamState {
         ...s,
         sectionStatus: { ...s.sectionStatus, [e.sectionId]: { status: e.status, startedAt: e.startedAt, error: e.error } },
       };
+    case "card_busy":
+      return { ...s, busyCards: { ...s.busyCards, [e.cardId]: { busy: e.busy, error: e.error } } };
     case "log":
       return { ...s, logs: [...s.logs.slice(-30), e.message] };
   }
@@ -42,7 +46,7 @@ function reducer(s: StreamState, a: Action): StreamState {
 
 /** Assina o SSE do paper: estado inicial + atualizações em tempo real (reconecta sozinho). */
 export function usePaperStream(id: string) {
-  const [s, dispatch] = useReducer(reducer, { sectionStatus: {}, logs: [], connected: false });
+  const [s, dispatch] = useReducer(reducer, { sectionStatus: {}, busyCards: {}, logs: [], connected: false });
   useEffect(() => {
     const es = new EventSource(api.eventsUrl(id));
     es.onopen = () => dispatch({ type: "connected", value: true });

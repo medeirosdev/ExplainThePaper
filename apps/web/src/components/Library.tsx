@@ -9,7 +9,7 @@ const STATUS: Record<string, string> = {
   ingesting: "importando",
   ready: "não explicado",
   planning: "planejando",
-  generating: "desenhando",
+  generating: "ilustrando",
   done: "explicado",
   error: "com erros",
 };
@@ -24,7 +24,7 @@ const EXAMPLES = [
 const FEATURES = [
   {
     color: "#FF9F43",
-    title: "Intuição desenhada",
+    title: "Intuição ilustrada",
     text: "Diagramas e analogias que mostram a ideia antes da notação.",
     art: (
       <svg viewBox="0 0 64 40">
@@ -190,11 +190,11 @@ export function Library({ onOpen, onSettings }: { onOpen: (id: string) => void; 
             <span className="eyebrow-dot" /> Roda com Claude Code ou Antigravity CLI
           </span>
           <h1>
-            Papers difíceis,
+            Papers
             <br />
             explicados em{" "}
             <span className="scribble">
-              desenhos
+              ilustrações
               <svg viewBox="0 0 220 24" preserveAspectRatio="none">
                 <path d="M4 16 C 50 6, 120 4, 216 12" />
                 <path d="M30 21 C 80 14, 150 13, 200 18" />
@@ -203,7 +203,7 @@ export function Library({ onOpen, onSettings }: { onOpen: (id: string) => void; 
             .
           </h1>
           <p className="lede">
-            Cole um link do arXiv ou solte um PDF. Um agente lê o paper inteiro e, ao lado de cada trecho, desenha
+            Cole um link do arXiv ou solte um PDF. Um agente lê o paper inteiro e, ao lado de cada trecho, ilustra
             intuições, anota as equações e monta exemplos que você pode mexer.
           </p>
 
@@ -343,7 +343,7 @@ export function Library({ onOpen, onSettings }: { onOpen: (id: string) => void; 
           </li>
           <li>
             <span className="step-n">3</span>
-            <h3>Leia com desenhos ao lado</h3>
+            <h3>Leia com ilustrações ao lado</h3>
             <p>As seções aparecem conforme ficam prontas. Selecione qualquer trecho e peça uma explicação.</p>
           </li>
         </ol>

@@ -34,7 +34,7 @@ async function loadPrompt(name: string) {
   return text;
 }
 
-function fill(template: string, vars: Record<string, string | number>) {
+export function fill(template: string, vars: Record<string, string | number>) {
   return template.replace(/\{\{(\w+)\}\}/g, (_, k) => (k in vars ? String(vars[k]) : `{{${k}}}`));
 }
 
@@ -42,7 +42,7 @@ async function styleGuide(s: Settings) {
   return fill(await loadPrompt("style"), { language: s.language, depth: s.depth });
 }
 
-function pagesText(pages: string[], nums: number[], maxChars: number) {
+export function pagesText(pages: string[], nums: number[], maxChars: number) {
   let out = "";
   for (const n of nums) {
     const text = pages[n - 1];
@@ -72,7 +72,7 @@ const slug = (s: string) =>
     .replace(/^-|-$/g, "")
     .slice(0, 40) || "s";
 
-function normalizeOutline(o: Outline, numPages: number): Outline {
+export function normalizeOutline(o: Outline, numPages: number): Outline {
   const colors = Object.keys(PALETTE) as PaletteColor[];
   const used = new Set<string>();
   const uniq = (base: string) => {
@@ -100,7 +100,7 @@ function normalizeOutline(o: Outline, numPages: number): Outline {
   };
 }
 
-function normalizeCards(raw: Card[], sectionId: string): Card[] {
+export function normalizeCards(raw: Card[], sectionId: string): Card[] {
   const required: Record<Card["type"], (c: Card) => boolean> = {
     note: (c) => !!c.body,
     example: (c) => !!c.body,
@@ -402,6 +402,60 @@ export async function deleteCard(id: string, cardId: string) {
     await store.saveCards(id, (await store.getCards(id)).filter((c) => c.id !== cardId));
   });
   await snapshot(id);
+}
+
+/** Refaz um card seguindo uma instrução do leitor ("simplifique", "outro exemplo"...). */
+export async function refineCard(id: string, cardId: string, instruction: string) {
+  const cards = await store.getCards(id);
+  const card = cards.find((c) => c.id === cardId);
+  if (!card) throw new Error("Card não encontrado");
+  const settings = await store.getSettings();
+  const meta = (await store.getMeta(id))!;
+  const pages = await store.getPages(id);
+  const outline = await store.getOutline(id);
+  const section = outline?.sections.find((s) => s.id === card.sectionId);
+  const around = card.anchor ? [card.anchor.page - 1, card.anchor.page, card.anchor.page + 1] : [];
+  const nums = [...new Set([...(section?.pages ?? []), ...around])]
+    .filter((n) => n >= 1 && n <= pages.length)
+    .sort((a, b) => a - b);
+  const { id: _omit, sectionId: _s, ...cardJson } = card;
+  const prompt = fill(await loadPrompt("refine"), {
+    style: await styleGuide(settings),
+    title: outline?.title ?? meta.title,
+    oneSentence: outline?.oneSentence ?? "",
+    concepts: outline ? conceptsList(outline) : "(none: pick colors from the palette)",
+    sectionTitle: section?.title ?? "Suas perguntas",
+    card: JSON.stringify(cardJson, null, 1).slice(0, 30_000),
+    instruction: instruction.trim().slice(0, 1000),
+    pages: pagesText(pages, nums.length ? nums : [1], 50_000),
+  });
+
+  bus.emit(id, { type: "card_busy", cardId, busy: true });
+  try {
+    const out = await runStructured<{ cards: Card[] }>(settings.agent, {
+      prompt,
+      schema: CARDS_SCHEMA,
+      cwd: paperDir(id),
+      label: `refine-${Date.now()}`,
+      model: settings.generatorModel || undefined,
+    });
+    const [next] = normalizeCards(out.cards, card.sectionId);
+    if (!next) throw new Error("O agente não devolveu um card válido");
+    next.anchor ??= card.anchor;
+    await withLock(id, async () => {
+      const all = await store.getCards(id);
+      const i = all.findIndex((c) => c.id === cardId);
+      if (i >= 0) all[i] = next;
+      else all.push(next);
+      await store.saveCards(id, all);
+    });
+    bus.emit(id, { type: "card_busy", cardId, busy: false });
+    await snapshot(id);
+    return next;
+  } catch (e: any) {
+    bus.emit(id, { type: "card_busy", cardId, busy: false, error: e.message });
+    throw e;
+  }
 }
 
 /** Ao subir o servidor, jobs que estavam rodando quando ele caiu voltam a "ready". */

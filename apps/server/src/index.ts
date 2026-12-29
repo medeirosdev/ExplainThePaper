@@ -18,6 +18,7 @@ import {
   getLive,
   isRunning,
   recoverInterrupted,
+  refineCard,
   regenerateSection,
 } from "./pipeline.ts";
 import { paperFile, store } from "./store.ts";
@@ -135,6 +136,14 @@ app.post("/api/papers/:id/ask", async (c) => {
   const body = await c.req.json<{ quote: string; page: number; question?: string }>();
   if (!body.quote?.trim()) throw new Error("selecione um trecho");
   void askSelection(id, body).catch((e) => console.error(e));
+  return c.json({ started: true }, 202);
+});
+
+app.post("/api/papers/:id/cards/:cardId/refine", async (c) => {
+  const id = paperId(c);
+  const { instruction } = await c.req.json<{ instruction: string }>();
+  if (!instruction?.trim()) throw new Error("diga o que mudar no card");
+  void refineCard(id, c.req.param("cardId"), instruction).catch((e) => console.error(e));
   return c.json({ started: true }, 202);
 });
 

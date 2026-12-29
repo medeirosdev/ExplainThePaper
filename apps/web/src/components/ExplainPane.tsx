@@ -7,6 +7,11 @@ import { Icon } from "./Icon";
 
 export interface ExplainHandle {
   showPage(page: number): void;
+  /** vai para o card seguinte/anterior (atalhos j/k) */
+  step(dir: 1 | -1): void;
+  /** garante a aba Explicação e devolve o nó renderizado (para exportar) */
+  renderedNode(): Promise<HTMLElement | null>;
+  setTab(tab: "explain" | "glossary" | "quiz"): void;
 }
 
 interface Props {
@@ -15,6 +20,7 @@ interface Props {
   onAnchor: (page: number, quote: string) => void;
   onRegenerate: (sectionId: string) => void;
   onDeleteCard: (cardId: string) => void;
+  onRefineCard: (cardId: string, instruction: string) => void;
   onExplain: (force?: boolean) => void;
 }
 
@@ -175,7 +181,7 @@ function Quiz({ quiz }: { quiz: QuizQuestion[] }) {
 }
 
 export const ExplainPane = forwardRef<ExplainHandle, Props>(function ExplainPane(
-  { state, stream, onAnchor, onRegenerate, onDeleteCard, onExplain },
+  { state, stream, onAnchor, onRegenerate, onDeleteCard, onRefineCard, onExplain },
   ref,
 ) {
   const [tab, setTab] = useState<"explain" | "glossary" | "quiz">("explain");
@@ -199,7 +205,36 @@ export const ExplainPane = forwardRef<ExplainHandle, Props>(function ExplainPane
         if (Math.abs(scroller.current.scrollTop - top) > 40) scroller.current.scrollTo({ top, behavior: "smooth" });
       }
     },
+    step(dir) {
+      const sc = scroller.current;
+      if (!sc) return;
+      const cardsEls = [...sc.querySelectorAll<HTMLElement>(".card:not(.card-skeleton)")];
+      if (!cardsEls.length) return;
+      const top = sc.getBoundingClientRect().top;
+      let cur = cardsEls.findIndex((el) => el.getBoundingClientRect().top >= top + 8);
+      if (cur < 0) cur = cardsEls.length;
+      const next = cardsEls[Math.min(cardsEls.length - 1, Math.max(0, dir > 0 ? cur + (cardsEls[cur]?.getBoundingClientRect().top - top < 30 ? 1 : 0) : cur - 1))];
+      next.scrollIntoView({ behavior: "smooth", block: "start" });
+      sc.querySelectorAll(".card.focused").forEach((el) => el.classList.remove("focused"));
+      next.classList.add("focused");
+      setTimeout(() => next.classList.remove("focused"), 1200);
+    },
+    async renderedNode() {
+      setTab("explain");
+      await new Promise((r) => setTimeout(r, 400));
+      return scroller.current;
+    },
+    setTab,
   }));
+
+  const cardProps = (c: Card) => ({
+    card: c,
+    onAnchor,
+    onDelete: () => onDeleteCard(c.id),
+    onRefine: (instruction: string) => onRefineCard(c.id, instruction),
+    busy: stream.busyCards[c.id]?.busy,
+    error: stream.busyCards[c.id]?.error,
+  });
 
   const busy = meta.status === "planning" || meta.status === "generating";
   const now = useNow(busy || Object.values(stream.sectionStatus).some((v) => v.status === "running"));
@@ -267,7 +302,7 @@ export const ExplainPane = forwardRef<ExplainHandle, Props>(function ExplainPane
                 </h3>
                 {askStatus === "running" && <SkeletonCard type="svg" idea="Desenhando a explicação do trecho que você selecionou…" />}
                 {[...askCards].reverse().map((c) => (
-                  <CardView key={c.id} card={c} onAnchor={onAnchor} onDelete={() => onDeleteCard(c.id)} />
+                  <CardView key={c.id} {...cardProps(c)} />
                 ))}
               </section>
             )}
@@ -322,7 +357,7 @@ export const ExplainPane = forwardRef<ExplainHandle, Props>(function ExplainPane
                     </div>
                   )}
                   {secCards.length > 0 && !running
-                    ? secCards.map((c) => <CardView key={c.id} card={c} onAnchor={onAnchor} onDelete={() => onDeleteCard(c.id)} />)
+                    ? secCards.map((c) => <CardView key={c.id} {...cardProps(c)} />)
                     : running
                       ? s.cardPlans.map((p, j) => <SkeletonCard key={j} type={p.type} idea={p.idea} />)
                       : null}
